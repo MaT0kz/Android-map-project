@@ -11,6 +11,7 @@ android {
         applicationId = "ru.mat0kz.waybill"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1"
     }
@@ -30,4 +31,14 @@ dependencies {
     implementation(libs.material3)
     implementation(libs.icons)
     implementation(libs.splashscreen)
+    implementation(libs.navigation)
+    implementation(libs.lifecycle.compose)
+    implementation(libs.maps.android)
+    implementation(libs.maps.reader)
+    implementation(libs.maps.themes)
+    implementation(libs.svg)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.test)
+    androidTestImplementation(libs.runner)
+    androidTestImplementation(libs.androidtest)
 }
