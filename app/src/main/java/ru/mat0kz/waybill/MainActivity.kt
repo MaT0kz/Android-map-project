@@ -8,7 +8,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.compose.material3.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
@@ -28,56 +30,56 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class SheetsModel : ViewModel() {
-    var items by mutableStateOf(emptyList<Waybill>())
-    var driver by mutableStateOf(Driver())
-    var draft by mutableStateOf<Waybill?>(null)
-    var selected by mutableStateOf<Coordinates?>(null)
-}
-
 private fun NavHostController.go(path: String) = navigate(path) { launchSingleTop = true }
 
 @Composable
 fun Routes(model: SheetsModel = viewModel()) {
     val nav = rememberNavController()
+    val state = model.state
     val back: () -> Unit = { nav.popBackStack() }
+    if (state.loading && state.items.isEmpty() && state.draft == null) {
+        CircularProgressIndicator()
+        return
+    }
+    state.error?.let { message ->
+        AlertDialog(onDismissRequest = { model.accept(SheetAction.ClearError) },
+            title = { Text("Не удалось выполнить действие") }, text = { Text(message) },
+            confirmButton = { TextButton({ model.accept(SheetAction.ClearError) }) { Text("Закрыть") } })
+    }
     NavHost(nav, startDestination = "sheets") {
         composable("sheets") {
-            SheetList(model.items, model.driver,
-                open = { id -> model.draft = null; nav.go("sheet?id=${id ?: ""}") },
-                profile = { nav.go("profile") },
-                remove = { id -> model.items = model.items.filterNot { it.id == id } })
+            SheetList(state.items, state.driver, open = { id ->
+                model.open(id)
+                nav.go("sheet?id=${id ?: ""}")
+            }, profile = { nav.go("profile") }, remove = model::remove)
         }
         composable("profile") {
-            Profile(model.driver, { model.driver = it; back() }, back)
+            Profile(state.driver, { model.profile(it); back() }, back)
         }
         composable("sheet?id={id}") { entry ->
-            val id = entry.arguments?.getString("id")
-            LaunchedEffect(entry) {
-                if (model.draft == null) model.draft = model.items.find { it.id.toString() == id }
-                    ?: Waybill((model.items.size + 1).toString(), "", LocalDate.now(), model.driver)
-            }
-            val item = model.draft ?: return@composable
-            Editor(item, { model.draft = it }, {
-                model.items = listOf(item) + model.items.filterNot { it.id == item.id }
+            val item = state.draft
+            if (item == null) {
+                LaunchedEffect(entry) {
+                    val id = entry.arguments?.getString("id")?.takeIf { it.isNotBlank() }
+                    model.open(id?.let(UUID::fromString))
+                }
+            } else Editor(item, { model.accept(SheetAction.Edit(it)) }, {
+                model.save(item)
                 back()
             }, back, { i ->
-                model.selected = item.points.getOrNull(i)?.position
+                model.accept(SheetAction.Select(item.points.getOrNull(i)?.position))
                 nav.go("map/$i")
             })
         }
         composable("map/{index}", enterTransition = { slideInVertically { it } },
             exitTransition = { slideOutVertically { it } }) { entry ->
             val index = entry.arguments?.getString("index")?.toIntOrNull() ?: -1
-            val item = model.draft ?: return@composable
-            MapScreen(item.points, index, model.selected, { model.selected = it }, {
-                model.selected?.let { pos ->
-                    val points = item.points.toMutableList()
-                    if (index in points.indices) points[index] = points[index].copy(position = pos)
-                    else points.add(Waypoint("Точка ${points.size + 1}", pos))
-                    model.draft = item.copy(points = points)
-                    back()
-                }
+            val item = state.draft
+            if (item == null) {
+                LaunchedEffect(Unit) { back() }
+            } else MapScreen(item.points, index, state.selected, { model.accept(SheetAction.Select(it)) }, {
+                model.applyPoint(index)
+                back()
             }, back)
         }
     }
