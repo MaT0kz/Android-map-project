@@ -19,7 +19,8 @@ class SheetRepository(
     private val legacy: Cache,
     private val preferences: SharedPreferences,
     private val network: SyncApi,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val token: () -> String = { "" }
 ) {
     private val lock = Mutex()
     private val networkLock = Mutex()
@@ -29,8 +30,6 @@ class SheetRepository(
     val errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private var running: Job? = null
     fun observe(): Flow<Snapshot> = data.filterNotNull()
-
-    private fun token() = preferences.getString("token", null).orEmpty()
 
     private fun pending(): List<Change> {
         val array = JSONArray(preferences.getString("changes", "[]"))
@@ -68,15 +67,6 @@ class SheetRepository(
         publish()
     }
 
-    suspend fun setToken(value: String) {
-        local {
-            if (!preferences.edit().putString("token", value.trim()).commit())
-                throw IOException("Не удалось сохранить настройки")
-            publish()
-        }
-        schedule()
-    }
-
     suspend fun refresh() {
         local {
             if (!preferences.getBoolean("imported", false)) {
@@ -88,8 +78,14 @@ class SheetRepository(
                     throw IOException("Не удалось завершить перенос в базу")
             }
             val list = cache.all()
-            if (!preferences.contains("changes")) {
-                remember(list.map { Change(it.id, it, System.currentTimeMillis() / 1000) })
+            if (!preferences.getBoolean("localServerInitialized", false)) {
+                // Переносим и те рейсы, которые уже были отправлены на прежний сервер.
+                val queued = pending()
+                val ids = queued.mapTo(mutableSetOf()) { it.id }
+                val now = System.currentTimeMillis() / 1000
+                remember(queued + list.filterNot { it.id in ids }.map { Change(it.id, it, now) })
+                if (!preferences.edit().remove("token").putBoolean("localServerInitialized", true).commit())
+                    throw IOException("Не удалось обновить настройки синхронизации")
             }
             // Восстановление после прерывания между записью очереди и кэша.
             val queue = pending()
@@ -140,7 +136,7 @@ class SheetRepository(
                     }
                     return@launch
                 } catch (_: AccessDenied) {
-                    errors.emit("Сервер отклонил токен. Проверьте профиль")
+                    errors.emit("Перезапустите сервер с подключённым телефоном")
                     return@launch
                 } catch (_: JSONException) {
                     errors.emit("Неверный ответ сервера. Локальные данные сохранены")

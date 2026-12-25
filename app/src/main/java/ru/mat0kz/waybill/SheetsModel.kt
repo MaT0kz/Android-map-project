@@ -33,8 +33,11 @@ class Graph(app: Application) {
         preferences.edit().putString("device", it).apply()
     }
     private val client = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS).followRedirects(false).build()
-    private val api = SyncApi("https://hive.mrdekk.ru/todo/", device, client)
-    val repository = SheetRepository(cache, legacy, preferences, api, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    private val api = SyncApi("http://127.0.0.1:18707/todo/", device, client)
+    private val keyFile = app.filesDir.resolve("server.key")
+    val repository = SheetRepository(cache, legacy, preferences, api, CoroutineScope(SupervisorJob() + Dispatchers.IO)) {
+        if (keyFile.exists()) keyFile.readText().trim() else ""
+    }
     val export = ExportService(app.contentResolver)
 }
 
@@ -46,10 +49,6 @@ class SheetsModel(application: Application) : AndroidViewModel(application) {
     private val messages = Channel<String>(Channel.BUFFERED)
     val events = messages.receiveAsFlow()
     private var exportItem: Waybill? = null
-
-    val sync = repo.status
-    fun setToken(token: String) = execute { repo.setToken(token) }
-    fun syncNow() = execute { repo.refresh() }
 
     init {
         viewModelScope.launch { repo.errors.collect { messages.send(it) } }

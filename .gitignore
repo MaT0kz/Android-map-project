@@ -12,3 +12,4 @@ captures/
 .cxx/
 .env
 .local/
+__pycache__/

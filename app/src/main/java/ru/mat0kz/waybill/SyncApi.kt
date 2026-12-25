@@ -22,7 +22,7 @@ data class Change(val id: UUID, val item: Waybill?, val seconds: Long) {
     }
 }
 
-class AccessDenied : IOException("Проверьте токен в профиле")
+class AccessDenied : IOException("Сервер отклонил запрос")
 private class RevisionConflict : IOException()
 
 /** Вызовы сериализованы репозиторием. При смене ревизии повторяем слияние со свежим списком. */

@@ -132,8 +132,7 @@ fun SheetList(
 }
 
 @Composable
-fun Profile(driver: Driver, save: (Driver) -> Unit, back: () -> Unit,
-            sync: SyncStatus, setToken: (String) -> Unit, retry: () -> Unit) {
+fun Profile(driver: Driver, save: (Driver) -> Unit, back: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(driver.name) }
     var vehicle by rememberSaveable { mutableStateOf(driver.vehicle) }
     var plate by rememberSaveable { mutableStateOf(driver.plate) }
@@ -146,27 +145,6 @@ fun Profile(driver: Driver, save: (Driver) -> Unit, back: () -> Unit,
             DriverFields(value) { name = it.name; vehicle = it.vehicle; plate = it.plate }
             Text("Изменения попадут только в новые путевые листы.")
             Button({ save(value) }, Modifier.fillMaxWidth(), enabled = value.complete) { Text("Сохранить профиль") }
-        }
-        Panel {
-            Heading("Синхронизация")
-            Text(when {
-                !sync.connected -> "Работа на устройстве"
-                sync.busy -> "Обмен с сервером…"
-                else -> "Ожидает отправки: ${sync.pending}"
-            })
-            if (!sync.connected) {
-                Text("После подключения рейсы и координаты будут отправлены на учебный сервер. Используйте демонстрационные данные.")
-                var token by remember { mutableStateOf("") }
-                OutlinedTextField(token, { token = it.trim() }, Modifier.fillMaxWidth(),
-                    singleLine = true, label = { Text("Токен курса") },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                Button({ setToken(token); token = "" }, enabled = token.matches(Regex("[!-~]+"))) {
-                    Text("Подключить")
-                }
-            } else {
-                Button(retry, enabled = !sync.busy) { Text("Синхронизировать") }
-                TextButton({ setToken("") }) { Text("Удалить токен с устройства") }
-            }
         }
     }
 }
