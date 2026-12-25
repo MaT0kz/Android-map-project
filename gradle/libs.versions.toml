@@ -1,9 +1,19 @@
 [versions]
 kotlin = "2.2.10"
 
+agp = "9.0.1"
+
 [libraries]
+timber = "com.jakewharton.timber:timber:5.0.1"
+activity = "androidx.activity:activity-compose:1.10.1"
+compose-bom = "androidx.compose:compose-bom:2024.09.00"
+material3 = { module = "androidx.compose.material3:material3" }
+icons = { module = "androidx.compose.material:material-icons-core" }
+splashscreen = "androidx.core:core-splashscreen:1.0.1"
 json = "org.json:json:20240303"
 junit = "junit:junit:4.13.2"
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+android-app = { id = "com.android.application", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
