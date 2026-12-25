@@ -1,0 +1,9 @@
+[versions]
+kotlin = "2.2.10"
+
+[libraries]
+json = "org.json:json:20240303"
+junit = "junit:junit:4.13.2"
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
