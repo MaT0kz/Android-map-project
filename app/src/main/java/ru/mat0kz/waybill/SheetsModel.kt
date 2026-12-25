@@ -9,23 +9,32 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
+import androidx.room.Room
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import java.time.LocalDate
 import java.util.UUID
 
 class WaybillApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        AndroidGraphicFactory.createInstance(this)
+    }
+
     val graph by lazy { Graph(this) }
 }
 
 class Graph(app: Application) {
-    private val cache = FileCache(LoggedStorage(FileStorage(app.filesDir.resolve("waybills.json"))))
+    private val legacy = FileCache(LoggedStorage(FileStorage(app.filesDir.resolve("waybills.json"))))
+    private val database = Room.databaseBuilder(app, RouteDatabase::class.java, "routes.db")
+        .addMigrations(migrateStatus).build()
+    private val cache = RoomCache(database.sheets())
     private val preferences = app.getSharedPreferences("profile", 0)
     private val device = preferences.getString("device", null) ?: UUID.randomUUID().toString().also {
         preferences.edit().putString("device", it).apply()
     }
     private val client = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS).followRedirects(false).build()
     private val api = SyncApi("https://hive.mrdekk.ru/todo/", device, client)
-    val repository = SheetRepository(cache, preferences, api, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    val repository = SheetRepository(cache, legacy, preferences, api, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val export = ExportService(app.contentResolver)
 }
 
