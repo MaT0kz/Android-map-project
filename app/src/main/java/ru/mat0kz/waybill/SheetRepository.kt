@@ -1,77 +1,142 @@
 package ru.mat0kz.waybill
 
 import android.content.SharedPreferences
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
-import timber.log.Timber
 import java.io.IOException
 import java.util.UUID
 
 data class Snapshot(val items: List<Waybill>, val driver: Driver)
-
-class DemoNetwork {
-    private var saves = 0
-
-    suspend fun load() {
-        Timber.d("GET objects")
-        delay(150)
-    }
-
-    suspend fun send(bill: Waybill) {
-        Timber.d("Save object %s", bill.id)
-        delay(150)
-        if (++saves % 3 == 0) throw IOException("Сбой сети. Изменения сохранены на устройстве")
-    }
-
-    suspend fun delete(id: UUID) {
-        Timber.d("Delete object %s", id)
-        delay(150)
-    }
-}
+data class SyncStatus(val connected: Boolean = false, val pending: Int = 0, val busy: Boolean = false)
 
 class SheetRepository(
     private val cache: Cache,
     private val preferences: SharedPreferences,
-    private val network: DemoNetwork
+    private val network: SyncApi,
+    private val scope: CoroutineScope
 ) {
     private val lock = Mutex()
+    private val networkLock = Mutex()
     private val data = MutableStateFlow<Snapshot?>(null)
+    private val mutableStatus = MutableStateFlow(SyncStatus())
+    val status = mutableStatus.asStateFlow()
+    val errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private var running: Job? = null
     fun observe(): Flow<Snapshot> = data.filterNotNull()
 
+    private fun token() = preferences.getString("token", null).orEmpty()
+
+    private fun pending(): List<Change> {
+        val array = JSONArray(preferences.getString("changes", "[]"))
+        return List(array.length()) { Change.read(array.getJSONObject(it)) }
+    }
+
+    private fun remember(changes: List<Change>) {
+        val json = JSONArray()
+        changes.forEach { json.put(it.json) }
+        if (!preferences.edit().putString("changes", json.toString()).commit())
+            throw IOException("Не удалось записать изменения")
+    }
+
     private suspend fun publish() {
-        val driver = withContext(Dispatchers.IO) {
-            preferences.getString("driver", null)?.let { JSONObject(it).toDriver() } ?: Driver()
-        }
+        val driver = preferences.getString("driver", null)?.let { JSONObject(it).toDriver() } ?: Driver()
         data.value = Snapshot(cache.all(), driver)
+        mutableStatus.value = SyncStatus(token().isNotBlank(), pending().size)
     }
 
-    suspend fun profile(driver: Driver) = lock.withLock {
-        withContext(Dispatchers.IO) {
-            if (!preferences.edit().putString("driver", driver.json.toString()).commit())
-                throw IOException("Не удалось сохранить профиль")
+    private suspend fun local(block: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            try { block() } catch (e: JSONException) { throw IOException("Ошибка формата данных", e) }
         }
+    }
+
+    suspend fun profile(driver: Driver) = local {
+        if (!preferences.edit().putString("driver", driver.json.toString()).commit())
+            throw IOException("Не удалось сохранить профиль")
         publish()
     }
 
-    suspend fun refresh() = lock.withLock {
-        publish()
-        network.load()
+    suspend fun setToken(value: String) {
+        local {
+            if (!preferences.edit().putString("token", value.trim()).commit())
+                throw IOException("Не удалось сохранить настройки")
+            publish()
+        }
+        schedule()
     }
 
-    suspend fun save(bill: Waybill) = lock.withLock {
-        cache.put(bill)
-        publish()
-        network.send(bill)
+    suspend fun refresh() {
+        local {
+            val list = cache.all()
+            if (!preferences.contains("changes")) {
+                remember(list.map { Change(it.id, it, System.currentTimeMillis() / 1000) })
+            }
+            // Восстановление после прерывания между записью очереди и кэша.
+            val queue = pending()
+            if (queue.isNotEmpty()) {
+                val rows = list.associateBy { it.id }.toMutableMap()
+                queue.forEach { if (it.item == null) rows.remove(it.id) else rows[it.id] = it.item }
+                cache.replace(rows.values.toList())
+            }
+            publish()
+        }
+        schedule()
     }
 
-    suspend fun delete(id: UUID) = lock.withLock {
-        cache.remove(id)
-        publish()
-        network.delete(id)
+    suspend fun save(bill: Waybill) = change(bill.id, bill)
+    suspend fun delete(id: UUID) = change(id, null)
+
+    private suspend fun change(id: UUID, item: Waybill?) {
+        local {
+            val changes = pending()
+            val seconds = maxOf(System.currentTimeMillis() / 1000, preferences.getLong("clock", 0) + 1)
+            remember(changes + Change(id, item, seconds))
+            preferences.edit().putLong("clock", seconds).apply()
+            if (item == null) cache.remove(id) else cache.put(item)
+            publish()
+        }
+        schedule()
+    }
+
+    @Synchronized
+    private fun schedule() {
+        running?.cancel()
+        running = scope.launch(Dispatchers.IO) {
+            var wait = 5000L
+            while (isActive) {
+                try {
+                    val (key, changes) = lock.withLock { token() to pending() }
+                    if (key.isBlank()) return@launch
+                    mutableStatus.update { it.copy(busy = true) }
+                    val result = networkLock.withLock { network.synchronize(key, changes) }
+                    ensureActive()
+                    lock.withLock {
+                        // Новые локальные изменения получат свою синхронизацию.
+                        if (key != token() || changes != pending()) return@launch
+                        cache.replace(result)
+                        remember(emptyList())
+                        publish()
+                    }
+                    return@launch
+                } catch (_: AccessDenied) {
+                    errors.emit("Сервер отклонил токен. Проверьте профиль")
+                    return@launch
+                } catch (_: JSONException) {
+                    errors.emit("Неверный ответ сервера. Локальные данные сохранены")
+                    return@launch
+                } catch (_: IOException) {
+                    if (wait == 5000L) errors.emit("Сервер недоступен. Повторим синхронизацию позже")
+                } finally {
+                    if (isActive) mutableStatus.update { it.copy(busy = false) }
+                }
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(300000L)
+            }
+        }
     }
 }

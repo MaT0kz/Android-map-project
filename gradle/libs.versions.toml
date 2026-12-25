@@ -6,6 +6,8 @@ agp = "9.0.1"
 maps = "0.25.0"
 
 [libraries]
+okhttp = "com.squareup.okhttp3:okhttp:4.12.0"
+mockserver = "com.squareup.okhttp3:mockwebserver:4.12.0"
 compose-test = { module = "androidx.compose.ui:ui-test-junit4" }
 runner = "androidx.test:runner:1.6.2"
 androidtest = "androidx.test.ext:junit:1.2.1"
