@@ -1,6 +1,9 @@
 package ru.mat0kz.waybill
 
 import android.app.Application
+import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,7 +20,12 @@ class WaybillApp : Application() {
 class Graph(app: Application) {
     private val cache = FileCache(LoggedStorage(FileStorage(app.filesDir.resolve("waybills.json"))))
     private val preferences = app.getSharedPreferences("profile", 0)
-    val repository = SheetRepository(cache, preferences, DemoNetwork())
+    private val device = preferences.getString("device", null) ?: UUID.randomUUID().toString().also {
+        preferences.edit().putString("device", it).apply()
+    }
+    private val client = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS).followRedirects(false).build()
+    private val api = SyncApi("https://hive.mrdekk.ru/todo/", device, client)
+    val repository = SheetRepository(cache, preferences, api, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val export = ExportService(app.contentResolver)
 }
 
@@ -30,7 +38,12 @@ class SheetsModel(application: Application) : AndroidViewModel(application) {
     val events = messages.receiveAsFlow()
     private var exportItem: Waybill? = null
 
+    val sync = repo.status
+    fun setToken(token: String) = execute { repo.setToken(token) }
+    fun syncNow() = execute { repo.refresh() }
+
     init {
+        viewModelScope.launch { repo.errors.collect { messages.send(it) } }
         viewModelScope.launch {
             repo.observe().collect { data ->
                 accept(SheetAction.Loaded(state.value.request, data.items, data.driver))

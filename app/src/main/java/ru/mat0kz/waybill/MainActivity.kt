@@ -66,7 +66,8 @@ fun Routes(model: SheetsModel = viewModel()) {
             }, profile = { nav.go("profile") }, remove = model::remove)
         }
         composable("profile") {
-            Profile(state.driver, { model.profile(it); back() }, back)
+            val sync by model.sync.collectAsStateWithLifecycle()
+            Profile(state.driver, { model.profile(it); back() }, back, sync, model::setToken, model::syncNow)
         }
         composable("sheet?id={id}") { entry ->
             val item = state.draft
