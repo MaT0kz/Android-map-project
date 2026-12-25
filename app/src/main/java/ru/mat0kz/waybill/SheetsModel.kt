@@ -1,67 +1,71 @@
 package ru.mat0kz.waybill
 
 import android.app.Application
-import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
-import androidx.compose.runtime.*
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import org.json.JSONObject
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.UUID
-import java.util.concurrent.Executors
 
 class WaybillApp : Application() {
     val graph by lazy { Graph(this) }
 }
 
-// Контейнер создаёт зависимости один раз на процесс.
 class Graph(app: Application) {
-    private val cache = LoggedStorage(FileStorage(app.filesDir.resolve("waybills.json")))
+    private val cache = FileCache(LoggedStorage(FileStorage(app.filesDir.resolve("waybills.json"))))
     private val preferences = app.getSharedPreferences("profile", 0)
-    val service = SheetService(cache, preferences)
+    val repository = SheetRepository(cache, preferences, DemoNetwork())
+    val export = ExportService(app.contentResolver)
 }
 
-class SheetService(private val cache: LoggedStorage, private val preferences: SharedPreferences) {
-    private val worker = Executors.newSingleThreadExecutor()
-    private val ui = Handler(Looper.getMainLooper())
-
-    fun run(request: Long, driver: Driver?, change: ((List<Waybill>) -> List<Waybill>)?,
-            result: (SheetAction) -> Unit) {
-        worker.execute {
-            val action = try {
-                val current = cache.load()
-                val items = change?.invoke(current) ?: current
-                if (change != null) cache.save(items)
-                if (driver != null) check(preferences.edit().putString("driver", driver.json.toString()).commit())
-                val profile = preferences.getString("driver", null)?.let { JSONObject(it).toDriver() }
-                SheetAction.Loaded(request, items, profile ?: Driver())
-            } catch (_: Exception) {
-                SheetAction.Failure(request, "Проверьте доступность хранилища")
-            }
-            ui.post { result(action) }
-        }
-    }
-}
-
-// Экран получает состояние и отправляет действия. Сервис возвращает результаты тем же путём.
 class SheetsModel(application: Application) : AndroidViewModel(application) {
-    private val service = (application as WaybillApp).graph.service
-    var state by mutableStateOf(SheetState())
-        private set
+    private val graph = (application as WaybillApp).graph
+    private val repo = graph.repository
+    private val mutable = MutableStateFlow(SheetState())
+    val state = mutable.asStateFlow()
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val events = messages.receiveAsFlow()
+    private var exportItem: Waybill? = null
 
-    init { execute() }
+    init {
+        viewModelScope.launch {
+            repo.observe().collect { data ->
+                accept(SheetAction.Loaded(state.value.request, data.items, data.driver))
+            }
+        }
+        execute { repo.refresh() }
+    }
 
-    fun accept(action: SheetAction) { state = reduce(state, action) }
+    fun accept(action: SheetAction) = mutable.update { reduce(it, action) }
 
-    private fun execute(driver: Driver? = null, change: ((List<Waybill>) -> List<Waybill>)? = null) {
-        accept(SheetAction.Loading(state.request + 1))
-        service.run(state.request, driver, change, ::accept)
+    private fun execute(command: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                command()
+            } catch (e: java.io.IOException) {
+                if (state.value.loading) accept(SheetAction.Failure(state.value.request, "Ошибка загрузки"))
+                else messages.send(e.message ?: "Не удалось выполнить операцию")
+            }
+        }
     }
 
     fun open(id: UUID?) = accept(SheetAction.Open(id, LocalDate.now(), UUID.randomUUID()))
     fun applyPoint(index: Int) = accept(SheetAction.ApplyPoint(index, UUID.randomUUID()))
-    fun profile(driver: Driver) = execute(driver)
-    fun remove(id: UUID) = execute { list -> list.filterNot { it.id == id } }
-    fun save(bill: Waybill) = execute { list -> listOf(bill) + list.filterNot { it.id == bill.id } }
+    fun profile(driver: Driver) = execute { repo.profile(driver) }
+    fun remove(id: UUID) = execute { repo.delete(id) }
+    fun save(bill: Waybill) = execute { repo.save(bill) }
+
+    fun prepareExport(bill: Waybill) { exportItem = bill }
+
+    fun export(uri: Uri?) {
+        val bill = exportItem ?: return
+        exportItem = null
+        if (uri != null) execute {
+            graph.export.write(uri, bill)
+            messages.send("Книга Excel сохранена")
+        }
+    }
 }

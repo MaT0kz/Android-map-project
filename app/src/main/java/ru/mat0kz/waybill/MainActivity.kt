@@ -8,8 +8,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -35,7 +40,14 @@ private fun NavHostController.go(path: String) = navigate(path) { launchSingleTo
 @Composable
 fun Routes(model: SheetsModel = viewModel()) {
     val nav = rememberNavController()
-    val state = model.state
+    val state by model.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val export = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { model.export(it) }
+    LaunchedEffect(model) {
+        model.events.collect { snackbar.showSnackbar(it) }
+    }
     val back: () -> Unit = { nav.popBackStack() }
     if (state.loading && state.items.isEmpty() && state.draft == null) {
         CircularProgressIndicator()
@@ -69,6 +81,9 @@ fun Routes(model: SheetsModel = viewModel()) {
             }, back, { i ->
                 model.accept(SheetAction.Select(item.points.getOrNull(i)?.position))
                 nav.go("map/$i")
+            }, export = {
+                model.prepareExport(item)
+                export.launch("Рейс-${item.date}-${item.number}.xlsx")
             })
         }
         composable("map/{index}", enterTransition = { slideInVertically { it } },
@@ -83,4 +98,5 @@ fun Routes(model: SheetsModel = viewModel()) {
             }, back)
         }
     }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { SnackbarHost(snackbar) }
 }
