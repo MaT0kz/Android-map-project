@@ -5,7 +5,13 @@ agp = "9.0.1"
 
 maps = "0.25.0"
 
+room = "2.7.2"
+
 [libraries]
+room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 okhttp = "com.squareup.okhttp3:okhttp:4.12.0"
 mockserver = "com.squareup.okhttp3:mockwebserver:4.12.0"
 compose-test = { module = "androidx.compose.ui:ui-test-junit4" }
@@ -30,3 +36,4 @@ junit = "junit:junit:4.13.2"
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 android-app = { id = "com.android.application", version.ref = "agp" }
 compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version = "2.3.4" }

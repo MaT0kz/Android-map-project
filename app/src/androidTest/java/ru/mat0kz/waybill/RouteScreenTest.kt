@@ -1,5 +1,7 @@
 package ru.mat0kz.waybill
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -28,6 +30,21 @@ class RouteScreenTest {
         ui.onNodeWithText("+ На карте").performScrollTo().performClick()
         ui.waitUntil(15000) {
             ui.runOnUiThread { (findMap(ui.activity.window.decorView)?.width ?: 0) > 0 }
+        }
+        // Проверяем, что в центре карты появились детали векторных тайлов.
+        ui.waitUntil(20000) {
+            ui.runOnUiThread {
+                val map = requireNotNull(findMap(ui.activity.window.decorView))
+                val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.scale(192f / map.width, 192f / map.height)
+                canvas.translate(-map.width / 4f, -map.height / 4f)
+                map.draw(canvas)
+                val pixels = IntArray(96 * 96)
+                bitmap.getPixels(pixels, 0, 96, 0, 0, 96, 96)
+                bitmap.recycle()
+                pixels.toSet().size > 32
+            }
         }
         ui.runOnIdle {
             val view = requireNotNull(findMap(ui.activity.window.decorView))
