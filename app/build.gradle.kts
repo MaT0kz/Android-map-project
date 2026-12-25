@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.app)
     alias(libs.plugins.compose)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -20,10 +21,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets["androidTest"].assets.srcDir("schemas")
     buildFeatures { compose = true }
 }
 
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 dependencies {
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    androidTestImplementation(libs.room.testing)
     implementation(project(":domain"))
     implementation(libs.timber)
     implementation(libs.activity)

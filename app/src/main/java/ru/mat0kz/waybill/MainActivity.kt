@@ -19,7 +19,6 @@ import androidx.compose.material3.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
-import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import timber.log.Timber
 import java.time.LocalDate
 import java.util.UUID
@@ -30,7 +29,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (Timber.treeCount == 0) Timber.plant(Timber.DebugTree())
-        AndroidGraphicFactory.createInstance(application)
         setContent { RoadTheme { Routes() } }
     }
 }

@@ -16,6 +16,7 @@ data class SyncStatus(val connected: Boolean = false, val pending: Int = 0, val 
 
 class SheetRepository(
     private val cache: Cache,
+    private val legacy: Cache,
     private val preferences: SharedPreferences,
     private val network: SyncApi,
     private val scope: CoroutineScope
@@ -51,7 +52,13 @@ class SheetRepository(
 
     private suspend fun local(block: suspend () -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
-            try { block() } catch (e: JSONException) { throw IOException("Ошибка формата данных", e) }
+            try {
+                block()
+            } catch (e: JSONException) {
+                throw IOException("Ошибка формата данных", e)
+            } catch (e: android.database.sqlite.SQLiteException) {
+                throw IOException("Не удалось открыть или изменить локальную базу", e)
+            }
         }
     }
 
@@ -72,6 +79,14 @@ class SheetRepository(
 
     suspend fun refresh() {
         local {
+            if (!preferences.getBoolean("imported", false)) {
+                if (cache.all().isEmpty()) {
+                    val previous = legacy.all()
+                    if (previous.isNotEmpty()) cache.replace(previous)
+                }
+                if (!preferences.edit().putBoolean("imported", true).commit())
+                    throw IOException("Не удалось завершить перенос в базу")
+            }
             val list = cache.all()
             if (!preferences.contains("changes")) {
                 remember(list.map { Change(it.id, it, System.currentTimeMillis() / 1000) })
@@ -106,6 +121,7 @@ class SheetRepository(
     @Synchronized
     private fun schedule() {
         running?.cancel()
+        mutableStatus.update { it.copy(busy = false) }
         running = scope.launch(Dispatchers.IO) {
             var wait = 5000L
             while (isActive) {
@@ -128,6 +144,9 @@ class SheetRepository(
                     return@launch
                 } catch (_: JSONException) {
                     errors.emit("Неверный ответ сервера. Локальные данные сохранены")
+                    return@launch
+                } catch (_: android.database.sqlite.SQLiteException) {
+                    errors.emit("Ошибка записи. Изменения остались в очереди")
                     return@launch
                 } catch (_: IOException) {
                     if (wait == 5000L) errors.emit("Сервер недоступен. Повторим синхронизацию позже")

@@ -32,10 +32,12 @@ fun Long.duration() = "%d ч %02d мин".format(this / 60, this % 60)
 @Composable
 fun RoadTheme(content: @Composable () -> Unit) {
     val scheme = if (isSystemInDarkTheme()) darkColorScheme(
+        secondaryContainer = Color(0xFF275340), onSecondaryContainer = Color(0xFFD0FE75),
         primary = Color(0xFFA6E4BD), onPrimary = Color(0xFF073929),
         surface = Color(0xFF1E2A26), background = Color(0xFF111A17),
         surfaceVariant = Color(0xFF303F39), onSurfaceVariant = Color(0xFFBECEC6)
     ) else lightColorScheme(
+        secondaryContainer = Color(0xFFD0F0D8), onSecondaryContainer = Color(0xFF104D44),
         primary = Color(0xFF10614F), onPrimary = Color.White,
         surface = Color.White, background = Color(0xFFF2F5EF),
         surfaceVariant = Color(0xFFE4ECE7), onSurfaceVariant = Color(0xFF4F605B),
